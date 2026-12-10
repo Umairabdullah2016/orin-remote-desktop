@@ -1,0 +1,104 @@
+import base64
+import io
+import os
+import platform
+from flask import Flask, jsonify, request
+from PIL import Image
+import mss
+import pyautogui
+
+pyautogui.FAILSAFE = False
+OS_NAME = platform.system()
+ACCESS_PIN = os.environ.get("REMOTE_PIN", "123456")
+
+app = Flask(__name__)
+
+
+def check_auth():
+    return request.headers.get("X-Pin", "") == ACCESS_PIN
+
+
+@app.get("/screen")
+def get_screen():
+    if not check_auth():
+        return jsonify({"error": "Invalid PIN"}), 401
+    with mss.mss() as sct:
+        mon = sct.monitors[1]
+        raw = sct.grab(mon)
+        img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=70, optimize=True)
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        return jsonify({"image": b64, "w": mon["width"], "h": mon["height"]})
+
+
+@app.post("/mouse")
+def do_mouse():
+    if not check_auth():
+        return jsonify({"error": "Invalid PIN"}), 401
+    data = request.json or {}
+    x, y, action = int(data["x"]), int(data["y"]), data.get("action", "Left Click")
+    pyautogui.moveTo(x, y)
+    if action == "Left Click":
+        pyautogui.click(x, y, button="left")
+    elif action == "Double Click":
+        pyautogui.doubleClick(x, y, button="left")
+    elif action == "Right Click":
+        pyautogui.click(x, y, button="right")
+    return jsonify({"ok": True})
+
+
+@app.post("/scroll")
+def do_scroll():
+    if not check_auth():
+        return jsonify({"error": "Invalid PIN"}), 401
+    direction = int((request.json or {}).get("direction", 1))
+    pyautogui.scroll(300 if direction > 0 else -300)
+    return jsonify({"ok": True})
+
+
+@app.post("/type")
+def do_type():
+    if not check_auth():
+        return jsonify({"error": "Invalid PIN"}), 401
+    data = request.json or {}
+    pyautogui.write(data.get("text", ""), interval=0.02)
+    if data.get("enter"):
+        pyautogui.press("enter")
+    return jsonify({"ok": True})
+
+
+@app.post("/key")
+def do_key():
+    if not check_auth():
+        return jsonify({"error": "Invalid PIN"}), 401
+    key_name = (request.json or {}).get("key", "")
+    cmd_key = "command" if OS_NAME == "Darwin" else "ctrl"
+    mapping = {
+        "Enter": "enter",
+        "Backspace": "backspace",
+        "Tab": "tab",
+        "Escape": "esc",
+        "ArrowUp": "up",
+        "ArrowDown": "down",
+        "ArrowLeft": "left",
+        "ArrowRight": "right",
+        "Delete": "delete",
+        " ": "space",
+    }
+    if key_name == "alt_tab":
+        pyautogui.hotkey("command" if OS_NAME == "Darwin" else "alt", "tab")
+    elif key_name == "copy":
+        pyautogui.hotkey(cmd_key, "c")
+    elif key_name == "super":
+        pyautogui.press("command" if OS_NAME == "Darwin" else "win")
+    elif key_name in mapping:
+        pyautogui.press(mapping[key_name])
+    elif len(key_name) == 1:
+        pyautogui.write(key_name)
+    return jsonify({"ok": True})
+
+
+if __name__ == "__main__":
+    print(f"Starting Orin Host Agent on port 5000 (PIN: {ACCESS_PIN})")
+    app.run(host="0.0.0.0", port=5000)

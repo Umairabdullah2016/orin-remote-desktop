@@ -1,0 +1,7 @@
+streamlit
+pillow
+streamlit-image-coordinates
+mss
+pyautogui
+requests
+flask

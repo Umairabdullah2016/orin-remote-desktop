@@ -1,0 +1,11 @@
+xvfb
+xfce4
+xfce4-terminal
+dbus-x11
+x11-utils
+xdotool
+scrot
+firefox-esr
+python3-tk
+python3-dev
+papirus-icon-theme
