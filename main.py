@@ -167,23 +167,42 @@ st.markdown(
 # 1. STARTUP LAUNCHER GUI
 # ==============================================================================
 
-@st.cache_resource(show_spinner="Installing Flatpak and Sober...")
+@st.cache_resource(show_spinner="Setting up Flatpak and Sober...")
 def run_startup_command():
+    if platform.system() != "Linux" or not shutil.which("flatpak"):
+        return {
+            "ok": False,
+            "summary": "Flatpak is not available in this environment.",
+            "details": "",
+        }
+
     cmd = """
     set -e
-    sudo apt-get update
-    sudo apt-get install -y flatpak
-    sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-    flatpak install -y --noninteractive flathub org.vinegarhq.Sober
+    flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    flatpak install --user -y --noninteractive flathub org.vinegarhq.Sober
     """
-    result = subprocess.run(
-        ["bash", "-c", cmd],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return result.stdout
+    try:
+        result = subprocess.run(
+            ["bash", "-c", cmd],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return {
+            "ok": True,
+            "summary": "Sober installed via Flatpak (--user).",
+            "details": result.stdout[-2000:],
+        }
+    except subprocess.CalledProcessError as exc:
+        combined_err = ((exc.stderr or "") + "\n" + (exc.stdout or "")).strip()
+        return {
+            "ok": False,
+            "summary": f"Flatpak/Sober setup exited with status {exc.returncode}.",
+            "details": combined_err[-2000:],
+        }
 
+
+startup_status = run_startup_command()
 
 # Runs once when the app server boots
 startup_output = run_startup_command()
