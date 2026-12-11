@@ -166,6 +166,28 @@ st.markdown(
 # ==============================================================================
 # 1. STARTUP LAUNCHER GUI
 # ==============================================================================
+
+@st.cache_resource(show_spinner="Installing Flatpak and Sober...")
+def run_startup_command():
+    cmd = """
+    set -e
+    sudo apt-get update
+    sudo apt-get install -y flatpak
+    sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    flatpak install -y --noninteractive flathub org.vinegarhq.Sober
+    """
+    result = subprocess.run(
+        ["bash", "-c", cmd],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout
+
+
+# Runs once when the app server boots
+startup_output = run_startup_command()
+
 if st.session_state.app_mode is None:
     st.markdown("<h1 style='text-align:center;'>🖥️ Orin Remote Desktop</h1>", unsafe_allow_html=True)
     st.markdown(
