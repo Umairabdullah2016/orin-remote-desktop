@@ -27,6 +27,7 @@ DISPLAY = ":99"
 VIRTUAL_W, VIRTUAL_H = 1280, 720
 SCREENSHOT_PATH = "/tmp/desktop.png"
 WALLPAPER_PATH = "/tmp/mint_wallpaper.png"
+CHROME_LOG_PATH = "/tmp/chrome.log"
 
 FALLBACK_HOST_AGENT_CODE = """# Save this as host_agent.py and run: python host_agent.py
 import os
@@ -64,6 +65,14 @@ for key, default in {
 }.items():
     if key not in st.session_state:
         st.session_state[key] = default
+
+
+def find_browser_binary() -> str | None:
+    for candidate in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
+        found = shutil.which(candidate)
+        if found:
+            return found
+    return None
 
 
 def generate_mint_wallpaper():
@@ -118,7 +127,7 @@ def wait_for_x11(display: str, timeout: float = 5.0) -> bool:
 def ensure_chrome_installed() -> bool:
     if platform.system() != "Linux":
         return False
-    if shutil.which("google-chrome"):
+    if find_browser_binary():
         return True
 
     arch_res = subprocess.run(["dpkg", "--print-architecture"], capture_output=True, text=True)
@@ -133,7 +142,7 @@ def ensure_chrome_installed() -> bool:
         f'sudo apt-get install -y "{deb_path}"\n'
     )
     res = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
-    return res.returncode == 0 or bool(shutil.which("google-chrome"))
+    return res.returncode == 0 or bool(find_browser_binary())
 
 
 @st.cache_resource
@@ -582,8 +591,24 @@ with st.sidebar:
             if st.button("🌐 Chrome", use_container_width=True):
                 env = os.environ.copy()
                 env["DISPLAY"] = DISPLAY
-                chrome_bin = shutil.which("google-chrome") or "google-chrome"
-                subprocess.Popen([chrome_bin, "--no-sandbox"], env=env)
+                browser_bin = find_browser_binary()
+                if not browser_bin:
+                    st.error("Chrome/Chromium not found. Add `chromium` to `packages.txt`.")
+                else:
+                    log_file = open(CHROME_LOG_PATH, "a", encoding="utf-8")
+                    subprocess.Popen(
+                        [
+                            browser_bin,
+                            "--no-sandbox",
+                            "--disable-dev-shm-usage",
+                            "--user-data-dir=/tmp/chrome-profile",
+                            "about:blank",
+                        ],
+                        env=env,
+                        stdout=log_file,
+                        stderr=log_file,
+                    )
+                    st.session_state.last_key_sent = f"launch: {Path(browser_bin).name}"
 
 top_c1, top_c2, top_c3 = st.columns([2, 6, 2])
 with top_c1:
