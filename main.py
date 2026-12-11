@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
+
 import requests
 import streamlit as st
 from PIL import Image, ImageDraw
@@ -73,11 +74,21 @@ def generate_mint_wallpaper():
     for r in range(360, 0, -4):
         shade = int(28 + (360 - r) * 0.08)
         draw.ellipse(
-            (VIRTUAL_W // 2 - r * 1.4, VIRTUAL_H // 2 - r, VIRTUAL_W // 2 + r * 1.4, VIRTUAL_H // 2 + r),
+            (
+                VIRTUAL_W // 2 - r * 1.4,
+                VIRTUAL_H // 2 - r,
+                VIRTUAL_W // 2 + r * 1.4,
+                VIRTUAL_H // 2 + r,
+            ),
             fill=(24, shade + 12, 30),
         )
     cx, cy = VIRTUAL_W // 2, VIRTUAL_H // 2 - 20
-    draw.ellipse((cx - 58, cy - 58, cx + 58, cy + 58), fill=(135, 207, 62), outline=(255, 255, 255), width=4)
+    draw.ellipse(
+        (cx - 58, cy - 58, cx + 58, cy + 58),
+        fill=(135, 207, 62),
+        outline=(255, 255, 255),
+        width=4,
+    )
     draw.text((cx - 26, cy - 14), "LM", fill=(20, 26, 22))
     draw.text((cx - 64, cy + 72), "Linux Mint Virtual", fill=(195, 215, 195))
     img.save(WALLPAPER_PATH)
@@ -91,11 +102,38 @@ def wait_for_x11(display: str, timeout: float = 5.0) -> bool:
     env = os.environ.copy()
     env["DISPLAY"] = display
     while time.time() < deadline:
-        res = subprocess.run(["xdpyinfo"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        res = subprocess.run(
+            ["xdpyinfo"],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         if res.returncode == 0:
             return True
         time.sleep(0.2)
     return False
+
+
+@st.cache_resource(show_spinner="Installing Google Chrome...")
+def ensure_chrome_installed() -> bool:
+    if platform.system() != "Linux":
+        return False
+    if shutil.which("google-chrome"):
+        return True
+
+    arch_res = subprocess.run(["dpkg", "--print-architecture"], capture_output=True, text=True)
+    arch = (arch_res.stdout or "amd64").strip()
+    deb_path = f"/tmp/google-chrome-stable_current_{arch}.deb"
+    url = f"https://dl.google.com/linux/direct/google-chrome-stable_current_{arch}.deb"
+
+    cmd = (
+        f'set -e\n'
+        f'wget -q "{url}" -O "{deb_path}"\n'
+        f'sudo apt-get update\n'
+        f'sudo apt-get install -y "{deb_path}"\n'
+    )
+    res = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
+    return res.returncode == 0 or bool(shutil.which("google-chrome"))
 
 
 @st.cache_resource
@@ -112,7 +150,13 @@ def start_virtual_mint():
     if not wait_for_x11(DISPLAY, timeout=5.0):
         return False
 
-    xfce_cmd = ["dbus-run-session", "--", "startxfce4"] if shutil.which("dbus-run-session") else ["startxfce4"]
+    ensure_chrome_installed()
+
+    xfce_cmd = (
+        ["dbus-run-session", "--", "startxfce4"]
+        if shutil.which("dbus-run-session")
+        else ["startxfce4"]
+    )
     subprocess.Popen(xfce_cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(2.0)
 
@@ -146,13 +190,21 @@ def test_remote_health(url: str, pin: str):
         return False, "Received non-JSON response (check URL or reverse proxy/tunnel)."
 
 
-fullscreen_css = """
-    section[data-testid="stSidebar"] { display: none !important; }
-    header[data-testid="stHeader"] { display: none !important; }
-    .block-container { padding-top: 0.4rem !important; padding-bottom: 0.4rem !important; padding-left: 0.6rem !important; padding-right: 0.6rem !important; }
-""" if st.session_state.fullscreen_ui and st.session_state.app_mode is not None else """
-    .block-container { padding-top: 1.5rem; padding-bottom: 1rem; max-width: 100%; }
-"""
+if st.session_state.fullscreen_ui and st.session_state.app_mode is not None:
+    fullscreen_css = """
+        section[data-testid="stSidebar"] { display: none !important; }
+        header[data-testid="stHeader"] { display: none !important; }
+        .block-container {
+            padding-top: 0.4rem !important;
+            padding-bottom: 0.4rem !important;
+            padding-left: 0.6rem !important;
+            padding-right: 0.6rem !important;
+        }
+    """
+else:
+    fullscreen_css = """
+        .block-container { padding-top: 1.5rem; padding-bottom: 1rem; max-width: 100%; }
+    """
 
 st.markdown(
     f"""
@@ -451,7 +503,11 @@ with st.sidebar:
         if st.session_state.kb_enabled
         else "🚫 Keyboard Input: OFF"
     )
-    if st.button(kb_label, use_container_width=True, type="primary" if st.session_state.kb_enabled else "secondary"):
+    if st.button(
+        kb_label,
+        use_container_width=True,
+        type="primary" if st.session_state.kb_enabled else "secondary",
+    ):
         st.session_state.kb_enabled = not st.session_state.kb_enabled
         st.rerun()
 
@@ -523,12 +579,12 @@ with st.sidebar:
                 env["DISPLAY"] = DISPLAY
                 subprocess.Popen(["xfce4-terminal"], env=env)
         with q2:
-            if st.button("🦊 Firefox", use_container_width=True):
+            if st.button("🌐 Chrome", use_container_width=True):
                 env = os.environ.copy()
                 env["DISPLAY"] = DISPLAY
-                subprocess.Popen(["firefox-esr"], env=env)
+                chrome_bin = shutil.which("google-chrome") or "google-chrome"
+                subprocess.Popen([chrome_bin, "--no-sandbox"], env=env)
 
-# Top bar for quick fullscreen toggle even when sidebar is hidden
 top_c1, top_c2, top_c3 = st.columns([2, 6, 2])
 with top_c1:
     toggle_txt = "🖥️ Exit Fullscreen" if st.session_state.fullscreen_ui else "⛶ Fullscreen View"
@@ -558,7 +614,12 @@ def fetch_frame(preview_width: int):
     if mode == "virtual_mint":
         env = os.environ.copy()
         env["DISPLAY"] = DISPLAY
-        subprocess.run(["scrot", "-o", SCREENSHOT_PATH], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(
+            ["scrot", "-o", SCREENSHOT_PATH],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         if os.path.exists(SCREENSHOT_PATH):
             img = Image.open(SCREENSHOT_PATH).convert("RGB")
         else:
