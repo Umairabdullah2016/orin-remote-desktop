@@ -8,6 +8,7 @@ import mss
 import pyautogui
 
 pyautogui.FAILSAFE = False
+pyautogui.PAUSE = 0.01
 OS_NAME = platform.system()
 ACCESS_PIN = os.environ.get("REMOTE_PIN", "123456")
 
@@ -18,18 +19,39 @@ def check_auth():
     return request.headers.get("X-Pin", "") == ACCESS_PIN
 
 
+def capture_screen_jpeg(quality=65, max_width=1280):
+    with mss.mss() as sct:
+        mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+        raw = sct.grab(mon)
+        img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+
+        # Scale down large host displays slightly to cut network/base64 latency
+        orig_w, orig_h = img.size
+        if orig_w > max_width:
+            ratio = max_width / float(orig_w)
+            img = img.resize((max_width, int(orig_h * ratio)), Image.Resampling.BILINEAR)
+
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=quality, optimize=True)
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        return b64, orig_w, orig_h
+
+
+@app.get("/health")
+def health():
+    if not check_auth():
+        return jsonify({"ok": False, "error": "Invalid PIN"}), 401
+    return jsonify({"ok": True, "os": OS_NAME})
+
+
 @app.get("/screen")
 def get_screen():
     if not check_auth():
         return jsonify({"error": "Invalid PIN"}), 401
-    with mss.mss() as sct:
-        mon = sct.monitors[1]
-        raw = sct.grab(mon)
-        img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=70, optimize=True)
-        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-        return jsonify({"image": b64, "w": mon["width"], "h": mon["height"]})
+    quality = int(request.args.get("q", 65))
+    max_w = int(request.args.get("max_w", 1280))
+    b64, w, h = capture_screen_jpeg(quality=quality, max_width=max_w)
+    return jsonify({"image": b64, "w": w, "h": h})
 
 
 @app.post("/mouse")
@@ -37,8 +59,10 @@ def do_mouse():
     if not check_auth():
         return jsonify({"error": "Invalid PIN"}), 401
     data = request.json or {}
-    x, y, action = int(data["x"]), int(data["y"]), data.get("action", "Left Click")
-    pyautogui.moveTo(x, y)
+    x, y = int(data["x"]), int(data["y"])
+    action = data.get("action", "Left Click")
+
+    pyautogui.moveTo(x, y, duration=0)
     if action == "Left Click":
         pyautogui.click(x, y, button="left")
     elif action == "Double Click":
@@ -62,7 +86,11 @@ def do_type():
     if not check_auth():
         return jsonify({"error": "Invalid PIN"}), 401
     data = request.json or {}
-    pyautogui.write(data.get("text", ""), interval=0.02)
+    text = data.get("text", "")
+    # Use small interval for short text, instant write for long pastes
+    interval = 0.01 if len(text) <= 80 else 0.0
+    if text:
+        pyautogui.write(text, interval=interval)
     if data.get("enter"):
         pyautogui.press("enter")
     return jsonify({"ok": True})
@@ -95,10 +123,10 @@ def do_key():
     elif key_name in mapping:
         pyautogui.press(mapping[key_name])
     elif len(key_name) == 1:
-        pyautogui.write(key_name)
+        pyautogui.write(key_name, interval=0)
     return jsonify({"ok": True})
 
 
 if __name__ == "__main__":
     print(f"Starting Orin Host Agent on port 5000 (PIN: {ACCESS_PIN})")
-    app.run(host="0.0.0.0", port=5000)
+    app.run(host="0.0.0.0", port=5000, threaded=True)
