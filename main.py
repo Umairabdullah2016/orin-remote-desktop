@@ -29,7 +29,7 @@ WALLPAPER_PATH = "/tmp/mint_wallpaper.png"
 
 FALLBACK_HOST_AGENT_CODE = """# Save this as host_agent.py and run: python host_agent.py
 import os
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 
 app = Flask(__name__)
 PIN = os.environ.get("REMOTE_PIN", "123456")
@@ -53,6 +53,8 @@ HOST_AGENT_CODE = get_host_agent_code()
 
 for key, default in {
     "app_mode": None,
+    "kb_enabled": True,
+    "last_key_id": "",
     "last_coords": None,
     "remote_url": "",
     "remote_pin": "",
@@ -299,8 +301,6 @@ def remote_post(endpoint, payload=None):
 
 
 def send_mouse(x, y, action):
-    if action == "Move Only" and mode != "local_host":
-        pass
     if mode == "virtual_mint":
         env = os.environ.copy()
         env["DISPLAY"] = DISPLAY
@@ -426,6 +426,16 @@ with st.sidebar:
             st.caption(st.session_state.status_msg)
 
     st.divider()
+    st.markdown("**Direct Keyboard Mode**")
+    kb_label = (
+        "⌨️ Direct Typing: ON (Click to Disable)"
+        if st.session_state.kb_enabled
+        else "🚫 Direct Typing: OFF (Click to Enable)"
+    )
+    if st.button(kb_label, use_container_width=True, type="primary" if st.session_state.kb_enabled else "secondary"):
+        st.session_state.kb_enabled = not st.session_state.kb_enabled
+        st.rerun()
+
     auto_refresh = st.toggle("Live Auto-Refresh Screen", value=True)
     refresh_rate = st.slider("Refresh Speed (seconds)", 0.5, 5.0, 1.5, 0.5)
     display_w = st.select_slider("Screen Preview Width", options=[800, 1024, 1280], value=1024)
@@ -492,6 +502,46 @@ with st.sidebar:
                 env["DISPLAY"] = DISPLAY
                 subprocess.Popen(["firefox-esr"], env=env)
 
+qp = st.query_params
+if st.session_state.kb_enabled and "k" in qp and "kid" in qp:
+    kid = qp["kid"]
+    if kid != st.session_state.last_key_id:
+        st.session_state.last_key_id = kid
+        send_key(qp["k"])
+
+if st.session_state.kb_enabled:
+    st.iframe(
+        """
+        <div id="kb-box" tabindex="0" style="
+            background:#263b2a; color:#b8f2c2; border:1px solid #4caf50;
+            border-radius:6px; padding:8px 14px; font-family:sans-serif;
+            font-size:13px; cursor:text; outline:none; display:flex;
+            justify-content:space-between; align-items:center;">
+          <span>⌨️ <strong>Direct Keyboard Active:</strong> Click this green bar once, then type normally on your keyboard!</span>
+          <span id="last-typed" style="background:#1b2b1e; padding:2px 8px; border-radius:4px; font-size:12px;">Ready</span>
+        </div>
+        <script>
+          const box = document.getElementById("kb-box");
+          const badge = document.getElementById("last-typed");
+          box.focus();
+          box.addEventListener("keydown", (e) => {
+            if (["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(e.key)) return;
+            e.preventDefault();
+            badge.innerText = "Sent: " + (e.key === " " ? "Space" : e.key);
+            const url = new URL(window.parent.location.href);
+            url.searchParams.set("k", e.key);
+            url.searchParams.set("kid", Date.now().toString());
+            window.parent.history.replaceState({}, "", url);
+            window.parent.dispatchEvent(new PopStateEvent("popstate"));
+          });
+        </script>
+        """,
+        height=48,
+        alt="Direct keyboard capture bar",
+    )
+else:
+    st.info("🚫 Direct Keyboard is disabled — click **Direct Typing: OFF** in the sidebar to turn it back on.")
+
 
 def fetch_frame(preview_width: int):
     if mode == "virtual_mint":
@@ -546,7 +596,6 @@ def desktop_screen_fragment(click_mode: str, width_px: int):
         if raw_pair[0] is not None and raw_pair[1] is not None and raw_pair != st.session_state.last_coords:
             st.session_state.last_coords = raw_pair
             scale_x = real_w / float(width_px)
-            # Account for aspect-ratio scaling on Y as well
             rendered_h = img.height * (width_px / float(img.width))
             scale_y = real_h / float(rendered_h)
             target_x = int(raw_pair[0] * scale_x)
