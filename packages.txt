@@ -5,8 +5,8 @@ dbus-x11
 x11-utils
 xdotool
 scrot
-firefox-esr
+wget
 python3-tk
 python3-dev
+curl
 papirus-icon-theme
-flatpak
