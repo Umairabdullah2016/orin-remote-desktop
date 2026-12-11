@@ -9,3 +9,4 @@ firefox-esr
 python3-tk
 python3-dev
 papirus-icon-theme
+flatpak
