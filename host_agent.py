@@ -4,7 +4,6 @@ import platform
 import subprocess
 import sys
 
-# Map pip package names -> Python import names
 REQUIRED_PACKAGES = [
     ("flask", "flask"),
     ("pillow", "PIL"),
