@@ -1,7 +1,31 @@
-import base64
-import io
+import importlib.util
 import os
 import platform
+import subprocess
+import sys
+
+# Map pip package names -> Python import names
+REQUIRED_PACKAGES = [
+    ("flask", "flask"),
+    ("pillow", "PIL"),
+    ("mss", "mss"),
+    ("pyautogui", "pyautogui"),
+]
+
+
+def ensure_requirements(packages):
+    missing = [pip_name for pip_name, mod_name in packages if importlib.util.find_spec(mod_name) is None]
+    if not missing:
+        return
+
+    print(f"Missing requirements: {', '.join(missing)}. Installing with pip...")
+    subprocess.check_call([sys.executable, "-m", "pip", "install", *missing])
+
+
+ensure_requirements(REQUIRED_PACKAGES)
+
+import base64
+import io
 from flask import Flask, jsonify, request
 from PIL import Image
 import mss
@@ -25,7 +49,6 @@ def capture_screen_jpeg(quality=65, max_width=1280):
         raw = sct.grab(mon)
         img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
 
-        # Scale down large host displays slightly to cut network/base64 latency
         orig_w, orig_h = img.size
         if orig_w > max_width:
             ratio = max_width / float(orig_w)
@@ -87,7 +110,6 @@ def do_type():
         return jsonify({"error": "Invalid PIN"}), 401
     data = request.json or {}
     text = data.get("text", "")
-    # Use small interval for short text, instant write for long pastes
     interval = 0.01 if len(text) <= 80 else 0.0
     if text:
         pyautogui.write(text, interval=interval)
