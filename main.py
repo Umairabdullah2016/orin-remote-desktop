@@ -53,8 +53,9 @@ HOST_AGENT_CODE = get_host_agent_code()
 
 for key, default in {
     "app_mode": None,
+    "fullscreen_ui": False,
     "kb_enabled": True,
-    "last_key_id": "",
+    "last_key_sent": "None",
     "last_coords": None,
     "remote_url": "",
     "remote_pin": "",
@@ -145,19 +146,27 @@ def test_remote_health(url: str, pin: str):
         return False, "Received non-JSON response (check URL or reverse proxy/tunnel)."
 
 
-st.markdown(
-    """
-<style>
+fullscreen_css = """
+    section[data-testid="stSidebar"] { display: none !important; }
+    header[data-testid="stHeader"] { display: none !important; }
+    .block-container { padding-top: 0.4rem !important; padding-bottom: 0.4rem !important; padding-left: 0.6rem !important; padding-right: 0.6rem !important; }
+""" if st.session_state.fullscreen_ui and st.session_state.app_mode is not None else """
     .block-container { padding-top: 1.5rem; padding-bottom: 1rem; max-width: 100%; }
-    .stApp { background-color: #181a1b; color: #e8eaed; }
-    section[data-testid="stSidebar"] { background-color: #202325; border-right: 1px solid #33383b; }
-    .mode-card {
+"""
+
+st.markdown(
+    f"""
+<style>
+    {fullscreen_css}
+    .stApp {{ background-color: #181a1b; color: #e8eaed; }}
+    section[data-testid="stSidebar"] {{ background-color: #202325; border-right: 1px solid #33383b; }}
+    .mode-card {{
         background: #23272a;
         border: 1px solid #383e42;
         border-radius: 12px;
         padding: 24px;
         height: 100%;
-    }
+    }}
 </style>
 """,
     unsafe_allow_html=True,
@@ -166,47 +175,6 @@ st.markdown(
 # ==============================================================================
 # 1. STARTUP LAUNCHER GUI
 # ==============================================================================
-
-@st.cache_resource(show_spinner="Setting up Flatpak and Sober...")
-def run_startup_command():
-    if platform.system() != "Linux" or not shutil.which("flatpak"):
-        return {
-            "ok": False,
-            "summary": "Flatpak is not available in this environment.",
-            "details": "",
-        }
-
-    cmd = """
-    set -e
-    flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-    flatpak install --user -y --noninteractive flathub org.vinegarhq.Sober
-    """
-    try:
-        result = subprocess.run(
-            ["bash", "-c", cmd],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return {
-            "ok": True,
-            "summary": "Sober installed via Flatpak (--user).",
-            "details": result.stdout[-2000:],
-        }
-    except subprocess.CalledProcessError as exc:
-        combined_err = ((exc.stderr or "") + "\n" + (exc.stdout or "")).strip()
-        return {
-            "ok": False,
-            "summary": f"Flatpak/Sober setup exited with status {exc.returncode}.",
-            "details": combined_err[-2000:],
-        }
-
-
-startup_status = run_startup_command()
-
-# Runs once when the app server boots
-startup_output = run_startup_command()
-
 if st.session_state.app_mode is None:
     st.markdown("<h1 style='text-align:center;'>🖥️ Orin Remote Desktop</h1>", unsafe_allow_html=True)
     st.markdown(
@@ -311,6 +279,7 @@ if mode == "virtual_mint" and not CAN_RUN_VIRTUAL_MINT:
     st.error("Virtual Linux Mint requires a Linux server with Xvfb (such as Streamlit Community Cloud).")
     if st.button("⬅️ Back to Start Menu"):
         st.session_state.app_mode = None
+        st.session_state.fullscreen_ui = False
         st.rerun()
     st.stop()
 
@@ -449,6 +418,12 @@ with st.sidebar:
     st.markdown("### 🖥️ Orin Remote Desktop")
     if st.button("⬅️ Switch Desktop / Back to Home", use_container_width=True):
         st.session_state.app_mode = None
+        st.session_state.fullscreen_ui = False
+        st.rerun()
+
+    fs_label = "🖥️ Exit Fullscreen Layout" if st.session_state.fullscreen_ui else "⛶ Enter Fullscreen Layout"
+    if st.button(fs_label, use_container_width=True):
+        st.session_state.fullscreen_ui = not st.session_state.fullscreen_ui
         st.rerun()
 
     st.download_button(
@@ -470,19 +445,19 @@ with st.sidebar:
             st.caption(st.session_state.status_msg)
 
     st.divider()
-    st.markdown("**Direct Keyboard Mode**")
+    st.markdown("**Keyboard & Display**")
     kb_label = (
-        "⌨️ Direct Typing: ON (Click to Disable)"
+        "⌨️ Keyboard Input: ON"
         if st.session_state.kb_enabled
-        else "🚫 Direct Typing: OFF (Click to Enable)"
+        else "🚫 Keyboard Input: OFF"
     )
     if st.button(kb_label, use_container_width=True, type="primary" if st.session_state.kb_enabled else "secondary"):
         st.session_state.kb_enabled = not st.session_state.kb_enabled
         st.rerun()
 
     auto_refresh = st.toggle("Live Auto-Refresh Screen", value=True)
-    refresh_rate = st.slider("Refresh Speed (seconds)", 0.5, 5.0, 1.5, 0.5)
-    display_w = st.select_slider("Screen Preview Width", options=[800, 1024, 1280], value=1024)
+    refresh_rate = st.slider("Refresh Speed (seconds)", 0.5, 5.0, 1.2, 0.2)
+    display_w = st.select_slider("Screen Preview Width", options=[960, 1152, 1280], value=1280)
 
     st.divider()
     st.markdown("**Mouse Click Action**")
@@ -508,28 +483,35 @@ with st.sidebar:
         submitted = st.form_submit_button("⌨️ Send Text", use_container_width=True)
         if submitted and typed_text:
             send_text(typed_text, press_enter_after)
+            st.session_state.last_key_sent = f"text: {typed_text[:24]}"
 
     c1, c2, c3 = st.columns(3)
     with c1:
         if st.button("↵ Enter", use_container_width=True):
             send_key("Enter")
+            st.session_state.last_key_sent = "Enter"
     with c2:
         if st.button("⌫ Back", use_container_width=True):
             send_key("Backspace")
+            st.session_state.last_key_sent = "Backspace"
     with c3:
         if st.button("Esc", use_container_width=True):
             send_key("Escape")
+            st.session_state.last_key_sent = "Escape"
 
     c4, c5, c6 = st.columns(3)
     with c4:
         if st.button("Alt+Tab", use_container_width=True):
             send_key("alt_tab")
+            st.session_state.last_key_sent = "Alt+Tab"
     with c5:
         if st.button("Copy", use_container_width=True):
             send_key("copy")
+            st.session_state.last_key_sent = "Copy"
     with c6:
         if st.button("Menu/Win", use_container_width=True):
             send_key("super")
+            st.session_state.last_key_sent = "Super"
 
     if mode == "virtual_mint":
         st.divider()
@@ -546,45 +528,30 @@ with st.sidebar:
                 env["DISPLAY"] = DISPLAY
                 subprocess.Popen(["firefox-esr"], env=env)
 
-qp = st.query_params
-if st.session_state.kb_enabled and "k" in qp and "kid" in qp:
-    kid = qp["kid"]
-    if kid != st.session_state.last_key_id:
-        st.session_state.last_key_id = kid
-        send_key(qp["k"])
-
-if st.session_state.kb_enabled:
-    st.iframe(
-        """
-        <div id="kb-box" tabindex="0" style="
-            background:#263b2a; color:#b8f2c2; border:1px solid #4caf50;
-            border-radius:6px; padding:8px 14px; font-family:sans-serif;
-            font-size:13px; cursor:text; outline:none; display:flex;
-            justify-content:space-between; align-items:center;">
-          <span>⌨️ <strong>Direct Keyboard Active:</strong> Click this green bar once, then type normally on your keyboard!</span>
-          <span id="last-typed" style="background:#1b2b1e; padding:2px 8px; border-radius:4px; font-size:12px;">Ready</span>
-        </div>
-        <script>
-          const box = document.getElementById("kb-box");
-          const badge = document.getElementById("last-typed");
-          box.focus();
-          box.addEventListener("keydown", (e) => {
-            if (["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(e.key)) return;
-            e.preventDefault();
-            badge.innerText = "Sent: " + (e.key === " " ? "Space" : e.key);
-            const url = new URL(window.parent.location.href);
-            url.searchParams.set("k", e.key);
-            url.searchParams.set("kid", Date.now().toString());
-            window.parent.history.replaceState({}, "", url);
-            window.parent.dispatchEvent(new PopStateEvent("popstate"));
-          });
-        </script>
-        """,
-        height=48,
-        alt="Direct keyboard capture bar",
-    )
-else:
-    st.info("🚫 Direct Keyboard is disabled — click **Direct Typing: OFF** in the sidebar to turn it back on.")
+# Top bar for quick fullscreen toggle even when sidebar is hidden
+top_c1, top_c2, top_c3 = st.columns([2, 6, 2])
+with top_c1:
+    toggle_txt = "🖥️ Exit Fullscreen" if st.session_state.fullscreen_ui else "⛶ Fullscreen View"
+    if st.button(toggle_txt, key="top_fullscreen_btn", use_container_width=True):
+        st.session_state.fullscreen_ui = not st.session_state.fullscreen_ui
+        st.rerun()
+with top_c2:
+    if st.session_state.kb_enabled:
+        with st.form("quick_line_form", clear_on_submit=True):
+            q_col1, q_col2 = st.columns([8, 2])
+            with q_col1:
+                line_in = st.text_input(
+                    "Personal Keyboard Line",
+                    placeholder="Type text here and press Enter to send to desktop...",
+                    label_visibility="collapsed",
+                )
+            with q_col2:
+                send_line_btn = st.form_submit_button("Send ↵", use_container_width=True)
+            if send_line_btn and line_in:
+                send_text(line_in, press_enter=True)
+                st.session_state.last_key_sent = f"line: {line_in[:24]}"
+with top_c3:
+    st.caption(f"Last input: `{st.session_state.last_key_sent}`")
 
 
 def fetch_frame(preview_width: int):
