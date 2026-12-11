@@ -202,7 +202,7 @@ if st.session_state.app_mode is None:
                 <h2>🖥️ Your Desktop (Remote PC)</h2>
                 <p style="color:#b0b7bd;">
                     Download <code>host_agent.py</code> onto the PC you want to control, run it,
-                    and connect right from here.
+                    and connect via a public tunnel URL.
                 </p>
             </div>
             """,
@@ -226,11 +226,14 @@ if st.session_state.app_mode is None:
                 st.rerun()
 
         with st.expander("🌐 Connect to Remote PC via URL & PIN", expanded=True):
-            st.caption("Run on target PC: `pip install flask pillow mss pyautogui` then `python host_agent.py`")
+            st.caption(
+                "On your PC: run `python host_agent.py`, then expose port 5000 "
+                "(e.g. `cloudflared tunnel --url http://localhost:5000`) and paste the HTTPS URL below."
+            )
             r_url = st.text_input(
-                "Host Agent URL",
+                "Host Agent Public URL",
                 value=st.session_state.remote_url,
-                placeholder="https://your-pc.trycloudflare.com or http://192.168.1.50:5000",
+                placeholder="https://your-pc.trycloudflare.com",
             )
             r_pin = st.text_input(
                 "Access PIN",
