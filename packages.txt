@@ -6,7 +6,6 @@ x11-utils
 xdotool
 scrot
 wget
-python3-tk
-python3-dev
 curl
 papirus-icon-theme
+chromium
