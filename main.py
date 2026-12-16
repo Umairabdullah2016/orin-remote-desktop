@@ -38,6 +38,12 @@ for key, default in {
         st.session_state[key] = default
 
 
+def linux_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env["DISPLAY"] = DISPLAY
+    return env
+
+
 def find_browser_binary() -> str | None:
     for candidate in (
         "google-chrome",
@@ -92,13 +98,44 @@ def install_chrome_now() -> tuple[bool, str]:
     return False, f"Chrome install failed: {err_tail}"
 
 
+def configure_default_browser() -> None:
+    browser_bin = find_browser_binary()
+    if not browser_bin:
+        return
+
+    env = linux_env()
+    subprocess.run(
+        ["xfconf-query", "-c", "xfce4-mime-helper", "-p", "/web-browser", "-s", browser_bin],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    wrapper_script = (
+        "#!/usr/bin/env bash\n"
+        f'exec "{browser_bin}" --no-sandbox --disable-setuid-sandbox --disable-dev-shm-usage "$@"\n'
+    )
+    wrapper_path = Path("/usr/local/bin/www-browser")
+    try:
+        wrapper_path.write_text(wrapper_script, encoding="utf-8")
+        wrapper_path.chmod(0o755)
+    except OSError:
+        local_bin = Path.home() / ".local/bin"
+        local_bin.mkdir(parents=True, exist_ok=True)
+        local_wrapper = local_bin / "www-browser"
+        local_wrapper.write_text(wrapper_script, encoding="utf-8")
+        local_wrapper.chmod(0o755)
+
+
 @st.cache_resource(show_spinner="Preparing browser for Linux desktop...")
 def ensure_browser_ready() -> bool:
     ok, _ = install_chrome_now()
+    configure_default_browser()
     return ok
 
 
 def launch_browser_on_display(display: str = DISPLAY) -> tuple[bool, str]:
+    configure_default_browser()
     browser_bin = find_browser_binary()
     if not browser_bin:
         return False, "No browser found. Click 'Install Chrome' first."
@@ -195,8 +232,7 @@ def wait_for_x11(display: str, timeout: float = 5.0) -> bool:
 @st.cache_resource
 def start_linux_desktop() -> bool:
     generate_wallpaper()
-    env = os.environ.copy()
-    env["DISPLAY"] = DISPLAY
+    env = linux_env()
 
     subprocess.Popen(
         ["Xvfb", DISPLAY, "-screen", "0", f"{VIRTUAL_W}x{VIRTUAL_H}x24"],
@@ -216,6 +252,8 @@ def start_linux_desktop() -> bool:
     subprocess.Popen(xfce_cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(2.0)
 
+    configure_default_browser()
+
     xfconf_cmds = [
         ["xfconf-query", "-c", "xsettings", "-p", "/Net/ThemeName", "-s", "Adwaita-dark"],
         ["xfconf-query", "-c", "xsettings", "-p", "/Net/IconThemeName", "-s", "Papirus-Dark"],
@@ -228,12 +266,6 @@ def start_linux_desktop() -> bool:
         subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     return True
-
-
-def linux_env() -> dict[str, str]:
-    env = os.environ.copy()
-    env["DISPLAY"] = DISPLAY
-    return env
 
 
 def send_mouse(x: int, y: int, action: str) -> None:
@@ -486,6 +518,8 @@ with st.sidebar:
             st.cache_resource.clear()
             with st.spinner("Installing Google Chrome..."):
                 ok, msg = install_chrome_now()
+                if ok:
+                    configure_default_browser()
             if ok:
                 st.session_state.status_note = msg
                 st.rerun()
