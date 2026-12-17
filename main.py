@@ -366,6 +366,10 @@ def get_key_listener_component():
       border-radius: 6px;
       box-sizing: border-box;
       user-select: none;
+      cursor: pointer;
+    }
+    body:focus {
+      outline: 1px solid #3ea6d6;
     }
     .badge {
       padding: 2px 7px;
@@ -377,7 +381,7 @@ def get_key_listener_component():
     .off { background: #4a2328; color: #f59aa2; }
   </style>
 </head>
-<body>
+<body tabindex="0">
   <span id="status-text">Physical Keyboard Capture</span>
   <span id="state-badge" class="badge off">OFF</span>
 
@@ -407,6 +411,10 @@ def get_key_listener_component():
       return tag === "input" || tag === "textarea" || tag === "select" || target.isContentEditable;
     }
 
+    document.body.addEventListener("click", function() {
+      document.body.focus();
+    });
+
     window.addEventListener("message", function(event) {
       const data = event.data;
       if (!data || data.type !== "streamlit:render") return;
@@ -417,7 +425,7 @@ def get_key_listener_component():
       if (enabled) {
         badge.textContent = "LISTENING";
         badge.className = "badge on";
-        status.textContent = "Click here or press keys while outside text boxes";
+        status.textContent = "Click this bar, then type keys";
       } else {
         badge.textContent = "PAUSED";
         badge.className = "badge off";
@@ -430,7 +438,7 @@ def get_key_listener_component():
       }, "*");
     });
 
-    window.addEventListener("keydown", function(e) {
+    function handleKeyDown(e) {
       if (!enabled) return;
       if (shouldIgnoreTarget(e.target)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -454,14 +462,18 @@ def get_key_listener_component():
       }
 
       if (keyToSend !== null) {
+        e.stopPropagation();
         seq += 1;
         sendToStreamlit({
-          id: seq,
+          id: seq + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7),
           key: keyToSend,
           ts: Date.now()
         });
       }
-    }, true);
+    }
+
+    window.addEventListener("keydown", handleKeyDown, true);
+    document.addEventListener("keydown", handleKeyDown, true);
 
     notifyReady();
   </script>
