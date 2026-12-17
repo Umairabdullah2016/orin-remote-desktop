@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import streamlit as st
+import streamlit.components.v1 as components
 from PIL import Image, ImageDraw
 from streamlit_image_coordinates import streamlit_image_coordinates
 
@@ -25,6 +26,7 @@ SCREENSHOT_PATH = "/tmp/desktop.png"
 WALLPAPER_PATH = "/tmp/linux_wallpaper.png"
 CHROME_LOG_PATH = "/tmp/chrome.log"
 CHROME_PROFILE_DIR = "/tmp/chrome-profile"
+KEY_COMP_DIR = Path("/tmp/streamlit_key_listener")
 
 for key, default in {
     "launched": False,
@@ -32,6 +34,7 @@ for key, default in {
     "kb_enabled": True,
     "last_input": "None",
     "last_coords": None,
+    "last_key_event_id": None,
     "status_note": "",
 }.items():
     if key not in st.session_state:
@@ -315,6 +318,137 @@ def send_key(key_name: str) -> None:
         subprocess.run(["xdotool", "type", "--delay", "5", key_name], env=env)
 
 
+@st.cache_resource
+def get_key_listener_component():
+    KEY_COMP_DIR.mkdir(parents=True, exist_ok=True)
+    index_html = KEY_COMP_DIR / "index.html"
+    index_html.write_text(
+        """<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body {
+      margin: 0;
+      padding: 6px 10px;
+      background: #1e2225;
+      color: #cfd6dc;
+      font-family: sans-serif;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border: 1px solid #343a40;
+      border-radius: 6px;
+      box-sizing: border-box;
+      user-select: none;
+    }
+    .badge {
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-weight: 600;
+      font-size: 11px;
+    }
+    .on { background: #1f4e36; color: #7ee2a8; }
+    .off { background: #4a2328; color: #f59aa2; }
+  </style>
+</head>
+<body>
+  <span id="status-text">Physical Keyboard Capture</span>
+  <span id="state-badge" class="badge off">OFF</span>
+
+  <script>
+    let enabled = false;
+    let seq = 0;
+
+    function sendToStreamlit(data) {
+      window.parent.postMessage({
+        isStreamlitMessage: true,
+        type: "streamlit:setComponentValue",
+        value: data
+      }, "*");
+    }
+
+    function notifyReady() {
+      window.parent.postMessage({
+        isStreamlitMessage: true,
+        type: "streamlit:componentReady",
+        apiVersion: 1
+      }, "*");
+    }
+
+    function shouldIgnoreTarget(target) {
+      if (!target) return false;
+      const tag = (target.tagName || "").toLowerCase();
+      return tag === "input" || tag === "textarea" || tag === "select" || target.isContentEditable;
+    }
+
+    window.addEventListener("message", function(event) {
+      const data = event.data;
+      if (!data || data.type !== "streamlit:render") return;
+      const args = data.args || {};
+      enabled = Boolean(args.enabled);
+      const badge = document.getElementById("state-badge");
+      const status = document.getElementById("status-text");
+      if (enabled) {
+        badge.textContent = "LISTENING";
+        badge.className = "badge on";
+        status.textContent = "Click here or press keys while outside text boxes";
+      } else {
+        badge.textContent = "PAUSED";
+        badge.className = "badge off";
+        status.textContent = "Keyboard capture is OFF";
+      }
+      window.parent.postMessage({
+        isStreamlitMessage: true,
+        type: "streamlit:setFrameHeight",
+        height: 36
+      }, "*");
+    });
+
+    window.addEventListener("keydown", function(e) {
+      if (!enabled) return;
+      if (shouldIgnoreTarget(e.target)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const specialKeys = [
+        "Enter", "Backspace", "Tab", "Escape",
+        "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Delete"
+      ];
+
+      let keyToSend = null;
+      if (specialKeys.includes(e.key)) {
+        keyToSend = e.key;
+        if (["Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Backspace"].includes(e.key)) {
+          e.preventDefault();
+        }
+      } else if (e.key.length === 1) {
+        keyToSend = e.key;
+        if (e.key === " ") {
+          e.preventDefault();
+        }
+      }
+
+      if (keyToSend !== null) {
+        seq += 1;
+        sendToStreamlit({
+          id: seq,
+          key: keyToSend,
+          ts: Date.now()
+        });
+      }
+    }, true);
+
+    notifyReady();
+  </script>
+</body>
+</html>
+""",
+        encoding="utf-8",
+    )
+    return components.declare_component("orin_key_listener", path=str(KEY_COMP_DIR))
+
+
 def fetch_frame() -> tuple[Image.Image, int, int]:
     env = linux_env()
     subprocess.run(
@@ -533,6 +667,16 @@ with top_c1:
         st.session_state.fullscreen_ui = not st.session_state.fullscreen_ui
         st.rerun()
 with top_c2:
+    key_listener = get_key_listener_component()
+    key_payload = key_listener(enabled=st.session_state.kb_enabled, key="physical_key_listener")
+    if isinstance(key_payload, dict) and st.session_state.kb_enabled:
+        ev_id = key_payload.get("id")
+        ev_key = key_payload.get("key")
+        if ev_id is not None and ev_id != st.session_state.last_key_event_id and ev_key:
+            st.session_state.last_key_event_id = ev_id
+            send_key(str(ev_key))
+            st.session_state.last_input = f"key: {ev_key}"
+
     if st.session_state.kb_enabled:
         with st.form("quick_line_form", clear_on_submit=True):
             q_col1, q_col2 = st.columns([8, 2])
