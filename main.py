@@ -212,6 +212,31 @@ def generate_wallpaper() -> None:
     img.save(WALLPAPER_PATH)
 
 
+def apply_wallpaper(image_path: str) -> None:
+    env = linux_env()
+    res = subprocess.run(
+        ["xfconf-query", "-c", "xfce4-desktop", "-l"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode == 0:
+        for prop in res.stdout.splitlines():
+            if prop.endswith("/last-image"):
+                subprocess.run(
+                    ["xfconf-query", "-c", "xfce4-desktop", "-p", prop, "-s", image_path],
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+    subprocess.run(
+        ["xfdesktop", "--reload"],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
 def wait_for_x11(display: str, timeout: float = 5.0) -> bool:
     if not shutil.which("xdpyinfo"):
         time.sleep(1.5)
@@ -262,12 +287,11 @@ def start_linux_desktop() -> bool:
         ["xfconf-query", "-c", "xsettings", "-p", "/Net/IconThemeName", "-s", "Papirus-Dark"],
         ["xfconf-query", "-c", "xfce4-panel", "-p", "/panels/panel-1/position", "-s", "p=8;x=640;y=704"],
         ["xfconf-query", "-c", "xfce4-panel", "-p", "/panels/panel-1/size", "-s", "34"],
-        ["xfconf-query", "-c", "xfce4-desktop", "-p", "/backdrop/screen0/monitorscreen/workspace0/last-image", "-s", WALLPAPER_PATH],
-        ["xfconf-query", "-c", "xfce4-desktop", "-p", "/backdrop/screen0/monitor0/workspace0/last-image", "-s", WALLPAPER_PATH],
     ]
     for cmd in xfconf_cmds:
         subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    apply_wallpaper(WALLPAPER_PATH)
     return True
 
 
@@ -635,7 +659,12 @@ with st.sidebar:
     q1, q2 = st.columns(2)
     with q1:
         if st.button("🐚 Terminal", use_container_width=True):
-            subprocess.Popen(["xfce4-terminal"], env=linux_env())
+            subprocess.Popen(
+                ["xfce4-terminal"],
+                env=linux_env(),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
             st.session_state.last_input = "launch: terminal"
     with q2:
         if st.button("🌐 Chrome", use_container_width=True):
@@ -659,6 +688,16 @@ with st.sidebar:
                 st.rerun()
             else:
                 st.error(msg)
+
+    st.divider()
+    st.markdown("**Wallpaper**")
+    uploaded_bg = st.file_uploader("Upload background image", type=["png", "jpg", "jpeg"])
+    if uploaded_bg is not None:
+        custom_bg_path = "/tmp/custom_wallpaper.png"
+        Image.open(uploaded_bg).convert("RGB").resize((VIRTUAL_W, VIRTUAL_H)).save(custom_bg_path)
+        apply_wallpaper(custom_bg_path)
+        st.session_state.last_input = "wallpaper updated"
+        st.success("Wallpaper applied!")
 
 top_c1, top_c2, top_c3 = st.columns([2, 6, 2])
 with top_c1:
